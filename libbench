@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+# bpm is found on PATH at runtime, so ShellCheck cannot follow it.
+# shellcheck disable=SC1091
 . bpm
 bpm::include assign
 bpm::include time
@@ -18,14 +20,17 @@ bpm::include time
 bench::auto() {
     local names result testName
 
-    names=$(declare -F | sed "s/^declare -f //" | grep "^bench::test::")
+    # Lines look like "declare -f name" or "declare -fx name" when the
+    # function is exported. Each name is read as a whole line so the
+    # caller's IFS and globbing can't split or expand it.
+    names=$(declare -F | sed -n "s/^declare -f[a-z]* \(bench::test::.*\)$/\1/p")
 
-    if [[ -n "$names" ]]; then
-        for testName in $names; do
+    while IFS= read -r testName; do
+        if [[ -n "$testName" ]]; then
             bench::test result "$testName"
             echo "$testName: ${result[0]} sec, ${result[1]} op/sec"
-        done
-    fi
+        fi
+    done <<< "$names"
 }
 
 
@@ -35,9 +40,19 @@ bench::auto() {
 # $1   - Name of variable to get the results. This is an array with the
 #        amount of seconds (floating point) as the first value and the
 #        operations per second (another floating point number) as the
-#        second element in the array.
-# $2-@ - The command to run. This can be an alias, function, or another shell
-#        command.
+#        second element in the array. Must be a plain variable name
+#        (letters, numbers and underscores, not starting with a number).
+# $2-@ - The command to run. This can be a function or another shell
+#        command, followed by its arguments. The arguments are run exactly
+#        as given, like `"$@"`; they are not passed through `eval`, so
+#        aliases, pipes, redirections and other shell syntax are not
+#        interpreted. Wrap those in a function and benchmark the function.
+#
+# The command runs in a subshell, so variables it changes are not kept
+# between calls. The variables `bench_iteration_number` and
+# `bench_iterations` are used by the loop, so the command must not change
+# them. Times are measured with `time::stampHr` and calculated with `bc`,
+# which must be installed.
 #
 # Examples
 #
@@ -58,10 +73,19 @@ bench::auto() {
 #
 # Returns nothing. Even if the function returns errors, this continues to
 # trudge on and will ignore the return code of the function being called.
+# Returns 1 without running the command when the variable name is invalid.
 bench::test() {
-    local averageTime bench_iterations elapsedTime endTime opsPerSec target startTime
+    local averageTime bench_iterations elapsedTime endTime newIterations opsPerSec target startTime
 
     target=${1-}
+
+    # The name is passed to `local` and `assign::array`. Reject anything
+    # other than a plain variable name, such as an array subscript that
+    # could run commands.
+    if [[ "$target" != [a-zA-Z_]* || "$target" == *[!a-zA-Z0-9_]* ]]; then
+        return 1
+    fi
+
     shift
 
     #: Start by faking the numbers of 1 iteration in 1 second. This will kick
@@ -71,9 +95,23 @@ bench::test() {
 
     while [[ "${elapsedTime%.*}" -lt 5 ]]; do
         #: Try to adjust the iterations to take about 10% longer than
-        #: our target time.
-        bench_iterations="$(echo "scale=0; $bench_iterations / $elapsedTime * (1.1 * 5)" | bc)"
-        bench_iterations="${bench_iterations%%.*}"
+        #: our target time. Multiply before dividing so the fraction is not
+        #: lost. When no time was measured (a low resolution clock), the
+        #: division can't be done.
+        newIterations=0
+
+        if [[ "$elapsedTime" == *[1-9]* ]]; then
+            newIterations="$(echo "scale=9; $bench_iterations * (1.1 * 5) / $elapsedTime" | bc)"
+            newIterations="${newIterations%%.*}"
+        fi
+
+        #: Always run more iterations than last time, otherwise the loop
+        #: could repeat the same too-short measurement forever.
+        if [[ -z "$newIterations" ]] || [[ "$newIterations" -le "$bench_iterations" ]]; then
+            newIterations=$((bench_iterations * 2))
+        fi
+
+        bench_iterations=$newIterations
         time::stampHr startTime
 
         # Execute in a subshell to avoid clashes in variable names. The only

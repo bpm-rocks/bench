@@ -25,7 +25,7 @@ bench::test::double-parenthesis-no-dollar() {
 
 bench::test::expr() {
     # shellcheck disable=SC2003
-    result=$(expr "$counter%2")
+    result=$(expr "$counter" % 2)
     (( counter++ ))
 }
 
