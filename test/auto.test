@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+
+# Test functions and command stubs are only called indirectly (by unittest
+# and bench::test), and some strings hold `$(...)` on purpose to prove it
+# is not run.
+# shellcheck disable=SC2016,SC2329
+# shellcheck source-path=SCRIPTDIR
+
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    # shellcheck source=../libbench
+    . ../libbench
+    # shellcheck source=fake-clock.bash
+    . ./fake-clock.bash
+}
+
+unittest::teardown() {
+    rm -f "$callLog"
+}
+
+# Replaces bench::test so only bench::auto is tested. Records the names it
+# was asked to benchmark.
+stubBenchTest() {
+    bench::test() {
+        echo "$2" >> "$callLog"
+        local "$1" && assign::array "$1" 1.5 2.5
+    }
+}
+
+unittest::case::no-functions-no-output() {
+    local output
+
+    stubBenchTest
+    output=$(bench::auto)
+    [[ -z "$output" ]] && [[ "$(fakeCalls)" -eq 0 ]]
+}
+
+unittest::case::benchmarks-each-function() {
+    local expected output
+
+    stubBenchTest
+    bench::test::one() { :; }
+    bench::test::two-words() { :; }
+    output=$(bench::auto)
+    expected="bench::test::one: 1.5 sec, 2.5 op/sec
+bench::test::two-words: 1.5 sec, 2.5 op/sec"
+    [[ "$output" == "$expected" ]]
+}
+
+unittest::case::ignores-other-functions() {
+    local output
+
+    stubBenchTest
+    bench::testing() { :; }
+    other::bench::test::x() { :; }
+    bench::test::only() { :; }
+    output=$(bench::auto)
+    [[ "$output" == "bench::test::only: 1.5 sec, 2.5 op/sec" ]]
+}
+
+unittest::case::includes-exported-functions() {
+    local output
+
+    # `declare -F` lists these as "declare -fx name".
+    stubBenchTest
+    bench::test::exported() { :; }
+    export -f bench::test::exported
+    output=$(bench::auto)
+    [[ "$output" == "bench::test::exported: 1.5 sec, 2.5 op/sec" ]]
+}
+
+unittest::case::works-with-caller-ifs() {
+    local IFS output
+
+    # The names contain colons, which must not be split on.
+    stubBenchTest
+    bench::test::split-me() { :; }
+    IFS=":"
+    output=$(bench::auto)
+    [[ "$output" == "bench::test::split-me: 1.5 sec, 2.5 op/sec" ]]
+}
+
+unittest::case::does-not-leak-variables() {
+    local after before
+
+    stubBenchTest
+    bench::test::one() { :; }
+    before=$(compgen -v | grep -v -e '^before$' -e '^BASH_' -e '^_$' | sort)
+    bench::auto > /dev/null
+    after=$(compgen -v | grep -v -e '^before$' -e '^BASH_' -e '^_$' | sort)
+    [[ "$before" == "$after" ]]
+}
+
+unittest::case::runs-real-benchmark() {
+    local output
+
+    # Uses the real bench::test with the fake clock.
+    bench::test::work() {
+        fakeWork
+    }
+    output=$(bench::auto)
+    [[ "$output" == "bench::test::work: .010000000 sec, 100.000000000 op/sec" ]]
+}

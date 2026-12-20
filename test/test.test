@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+
+# Test functions and command stubs are only called indirectly (by unittest
+# and bench::test), and some strings hold `$(...)` on purpose to prove it
+# is not run.
+# shellcheck disable=SC2016,SC2329
+# shellcheck source-path=SCRIPTDIR
+
+# shellcheck disable=SC1091
+. bpm
+bpm::include unittest
+unittest::run
+
+unittest::setup() {
+    # shellcheck source=../libbench
+    . ../libbench
+    # shellcheck source=fake-clock.bash
+    . ./fake-clock.bash
+}
+
+unittest::teardown() {
+    rm -f "$callLog"
+}
+
+unittest::case::result-is-average-and-ops-per-second() {
+    local result
+
+    msPerCall=10
+    bench::test result fakeWork
+    [[ "${#result[@]}" -eq 2 ]] && [[ "${result[0]}" == ".010000000" ]] && [[ "${result[1]}" == "100.000000000" ]]
+}
+
+unittest::case::runs-until-five-seconds-measured() {
+    local result
+
+    # 5 calls take 0.05 seconds, then 550 calls take 5.5 seconds.
+    msPerCall=10
+    bench::test result fakeWork
+    [[ "$(fakeCalls)" -eq 555 ]] && [[ "$stampCalls" -eq 4 ]]
+}
+
+unittest::case::slow-command-finishes() {
+    local result
+
+    # A call takes 0.6 seconds, so 5 calls take 3 seconds. Previously the
+    # next estimate was truncated back to 5 calls, which never reaches 5
+    # seconds and looped forever.
+    msPerCall=600
+    bench::test result fakeWork
+    [[ "$stampCalls" -le "$stampLimit" ]] && [[ "${result[0]}" == ".600000000" ]]
+}
+
+unittest::case::low-resolution-clock-finishes() {
+    local result
+
+    # The clock only has whole seconds, so the first measurements are 0
+    # seconds. Previously bc divided by zero and the loop never ended.
+    clockResolution=seconds
+    msPerCall=1
+    bench::test result fakeWork
+    [[ "$stampCalls" -le "$stampLimit" ]] && [[ "${result[0]}" =~ ^[0-9]*\.[0-9]+$ ]] && [[ "${result[1]}" =~ ^[0-9]*\.[0-9]+$ ]]
+}
+
+unittest::case::ignores-command-failure() {
+    local result
+
+    failingWork() {
+        fakeWork
+        return 1
+    }
+    bench::test result failingWork
+    [[ "${result[0]}" == ".010000000" ]]
+}
+
+unittest::case::passes-arguments-without-eval() {
+    local result
+
+    recordArgs() {
+        fakeWork
+        printf '%s|' "$#" "$@" > "$callLog.args"
+    }
+    bench::test result recordArgs 'a  b' '$(touch pwned)' '*' ';' && [[ "$(cat "$callLog.args")" == '4|a  b|$(touch pwned)|*|;|' ]] && [[ ! -e pwned ]]
+    rm -f "$callLog.args"
+}
+
+unittest::case::runs-command-in-subshell() {
+    local result
+
+    changeGlobal() {
+        fakeWork
+        benchChangedGlobal=changed
+    }
+    benchChangedGlobal=original
+    bench::test result changeGlobal
+    [[ "$benchChangedGlobal" == "original" ]]
+}
+
+unittest::case::does-not-leak-variables() {
+    local after before result
+
+    before=$(compgen -v | grep -v -e '^stampCalls$' -e '^before$' -e '^result$' -e '^BASH_' -e '^_$' | sort)
+    bench::test result fakeWork
+    after=$(compgen -v | grep -v -e '^stampCalls$' -e '^before$' -e '^result$' -e '^BASH_' -e '^_$' | sort)
+    [[ "$before" == "$after" ]]
+}
+
+unittest::case::target-may-match-internal-names() {
+    local averageTime bench_iterations elapsedTime opsPerSec startTime target
+
+    bench::test averageTime fakeWork && bench::test bench_iterations fakeWork && bench::test elapsedTime fakeWork && bench::test opsPerSec fakeWork && bench::test startTime fakeWork && bench::test target fakeWork
+    [[ "${averageTime[0]}" == ".010000000" ]] && [[ "${bench_iterations[0]}" == ".010000000" ]] && [[ "${elapsedTime[0]}" == ".010000000" ]] && [[ "${opsPerSec[1]}" == "100.000000000" ]] && [[ "${startTime[0]}" == ".010000000" ]] && [[ "${target[1]}" == "100.000000000" ]]
+}
+
+unittest::case::rejects-subscript-target() {
+    local rc
+
+    rc=0
+    bench::test 'z[$(touch pwned)]' fakeWork || rc=$?
+    [[ "$rc" -eq 1 ]] && [[ ! -e pwned ]] && [[ "$(fakeCalls)" -eq 0 ]]
+}
+
+unittest::case::rejects-empty-target() {
+    local rc
+
+    rc=0
+    bench::test "" fakeWork || rc=$?
+    [[ "$rc" -eq 1 ]] && [[ "$(fakeCalls)" -eq 0 ]]
+}
+
+unittest::case::rejects-missing-target() {
+    local rc
+
+    rc=0
+    bench::test || rc=$?
+    [[ "$rc" -eq 1 ]]
+}
+
+unittest::case::rejects-invalid-target() {
+    local name rc
+
+    for name in 1abc a-b "a b" 'a$b' "a.b"; do
+        rc=0
+        bench::test "$name" fakeWork || rc=$?
+        [[ "$rc" -eq 1 ]] || return 1
+    done
+
+    [[ "$(fakeCalls)" -eq 0 ]]
+}
+
+unittest::case::works-with-real-clock() {
+    local result
+
+    # Uses the real time::stampHr from the time library. Only the format is
+    # checked because the speed depends on the machine.
+    useRealClock
+    bench::test result :
+    [[ "${#result[@]}" -eq 2 ]] && [[ "${result[0]}" =~ ^[0-9]*\.[0-9]+$ ]] && [[ "${result[1]}" =~ ^[0-9]*\.[0-9]+$ ]]
+}
