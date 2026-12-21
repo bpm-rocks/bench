@@ -3,7 +3,7 @@
 cd "${0%/*}" || exit 1
 
 # shellcheck disable=SC1091
-. ../libbench
+. ./load-bench
 
 bench::test::let() {
     # shellcheck disable=SC2219

@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
-
-# bpm is found on PATH at runtime, so ShellCheck cannot follow it.
-# shellcheck disable=SC1091
-. bpm
-bpm::include assign
-bpm::include time
+#
+# Benchmark commands and functions. Needs assign and time; bpm loads them
+# first (see bpm.ini).
 
 # Automatically benchmark functions that start with `bench::test::*` and
 # writes the results to stdout.

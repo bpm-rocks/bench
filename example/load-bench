@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Loads bpm, the working copy of libbench and its dependencies. The examples
+# go to this folder and then source this file. A project that depends on
+# bench only needs `. bpm` and `bpm::include bench`.
+
+# bpm is found on PATH at runtime, so ShellCheck can not follow it.
+# shellcheck disable=SC1091
+. bpm
+bpm::include assign
+bpm::include time
+# shellcheck disable=SC1091
+. ../libbench

@@ -12,6 +12,7 @@ bpm::include unittest
 unittest::run
 
 unittest::setup() {
+    bpm::include time || return 1
     # shellcheck source=../libbench
     . ../libbench
     # shellcheck source=fake-clock.bash
